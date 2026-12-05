@@ -1,0 +1,148 @@
+# Segmentation models that produce the labels being audited, and their documented training lineage.
+#
+# HONESTY NOTE
+#   The lineage graph is the scientific core of this project. Every edge below is a CLAIM about what a
+#   model was trained on. Edges marked `verified: false` come from papers/READMEs the author read earlier
+#   but could not re-confirm line by line while building this repo (the CADS and MOOSE READMEs, for
+#   example, do not enumerate their training sources). `python scripts/02_inspect_data.py` prints every
+#   unverified edge. Confirm them against the model papers/data cards and edit this file; results are only as
+#   good as this graph. Set `verified: true` only after you have checked the source.
+
+training_datasets:
+  # n_cases is used only to weight the overlap between two models' training data (weighted Jaccard).
+  # null => weight 1.0 and a warning (weights are then effectively "binary").
+  totalsegmentator_ct:
+    n_cases: 1139        # train (1082) + val (57) in the public v2.0.1 meta.csv (verified count)
+    derived_from: []
+  amos_ct:
+    n_cases: 300         # public labelled CT cases: 200 imagesTr + 100 imagesVa with ids <= 500 (verified count)
+    derived_from: []
+  kits19:
+    n_cases: null
+    derived_from: []
+  btcv:
+    n_cases: null
+    derived_from: []
+  moose_internal:
+    n_cases: null        # MOOSE data card is not enumerated in the README; unknown composition
+    derived_from: []
+  cads_pool:
+    n_cases: null        # CADS README: "publicly available datasets and private hospital data", pseudo-labelled
+    # Label provenance: CADS reports using TotalSegmentator-derived pseudo labels (UNVERIFIED, from the
+    # literature survey; confirm in the CADS paper). `derived_from` makes the labels' ancestry count as overlap.
+    derived_from: [totalsegmentator_ct]
+
+models:
+
+  totalsegmentator:
+    enabled: true
+    pip_package: totalsegmentator      # recorded in provenance.json
+    # Flags used here (-i -o -d -rs) are checked against `TotalSegmentator --help` by scripts/00_check_env.py.
+    command: ["TotalSegmentator", "-i", "{image}", "-o", "{output_dir}", "-d", "{device}", "-rs", "{structures}"]
+    output:
+      format: per_structure_dir        # TotalSegmentator writes one <structure>.nii.gz per class (default, no --ml)
+      path_templates: ["{case}/{structure}.nii.gz"]
+      verified: true
+    trained_on:
+      - {dataset: totalsegmentator_ct, splits: [train, val], verified: false,
+         evidence: "Wasserthal 2023 / improvements_in_v2.md say v2 test set is held out; confirm"}
+
+  moose:
+    enabled: true
+    pip_package: moosez
+    # README: `moosez -d <dir> -m clin_ct_organs`; NIfTI files need a modality prefix such as CT_*.nii.gz.
+    command: ["moosez", "-d", "{stage_dir}", "-m", "clin_ct_organs"]
+    # moosez treats every subfolder of -d as one subject, so each case gets its own subfolder.
+    stage_input: {dir: "_input", filename: "{case}/CT_{case}.nii.gz"}
+    output:
+      # The README does not document the output tree. This is a best guess; if it does not match, run
+      #   python scripts/03_run_models.py --probe moose --dataset totalsegmentator_ct
+      # to print the real tree, then edit path_templates / label_map.
+      format: multilabel_file
+      # Verified from a real run: moosez writes <parent>/<case>/moosez-*/segmentations/ inside the input folder.
+      path_templates: ["{case}/_input/*/moosez-*/segmentations/*.nii.gz"]
+      verified: true
+      label_map:                       # ids verified against MOOSE's own clin_CT_organs_organ_indices.json
+        adrenal_gland_left: 1
+        adrenal_gland_right: 2
+        urinary_bladder: 3
+        brain: 4
+        gallbladder: 5
+        kidney_left: 6
+        kidney_right: 7
+        liver: 8
+        lung_lower_lobe_left: 9
+        lung_lower_lobe_right: 10
+        lung_middle_lobe_right: 11
+        lung_upper_lobe_left: 12
+        lung_upper_lobe_right: 13
+        pancreas: 14
+        spleen: 15
+        stomach: 16
+        thyroid_left: 17
+        thyroid_right: 18
+        trachea: 19
+    trained_on:
+      - {dataset: moose_internal, splits: unknown, verified: false,
+         evidence: "README: ~1.7k datasets; composition in DATA_CARD.md (not read); TotalSegmentator use not stated"}
+
+  cads:
+    enabled: true
+    requires_env: [CADS_REPO]          # path of your git clone of https://github.com/murong-xu/CADS (see README)
+    # README: python cads/scripts/predict_images.py -in <dir> -out <dir> -task all|551..559 -license research [--cpu]
+    # Task 551 = abdominal organs, lungs, abdominal vessels.
+    command: ["python", "{env:CADS_REPO}/cads/scripts/predict_images.py", "-in", "{stage_dir}", "-out", "{output_dir}/out",
+              "-task", "551", "-license", "research"]
+    extra_args_by_device: {cpu: ["--cpu", "-np", "1", "-ns", "1"], gpu: []}
+    stage_input: {dir: "_input", filename: "{case}_0000.nii.gz"}
+    output:
+      # CADS writes one task-labeled volume per case, e.g. out/<case>/<case>_part_551.nii.gz.
+      format: multilabel_file
+      path_templates: ["{case}/out/{case}/{case}_part_551.nii.gz"]
+      label_map:
+        spleen: 1
+        kidney_right: 2
+        kidney_left: 3
+        gallbladder: 4
+        liver: 5
+        stomach: 6
+        aorta: 7
+        inferior_vena_cava: 8
+        pancreas: 10
+        adrenal_gland_right: 11
+        adrenal_gland_left: 12
+        lung_upper_lobe_left: 13
+        lung_lower_lobe_left: 14
+        lung_upper_lobe_right: 15
+        lung_middle_lobe_right: 16
+        lung_lower_lobe_right: 17
+      verified: true
+    trained_on:
+      - {dataset: cads_pool, splits: unknown, verified: false,
+         evidence: "README: public + private data, pseudo-labels; lineage to TotalSegmentator/AMOS from literature survey, unconfirmed"}
+      - {dataset: totalsegmentator_ct, splits: unknown, verified: false,
+         evidence: "Survey claim; confirm in the CADS paper before trusting"}
+      - {dataset: amos_ct, splits: unknown, verified: false,
+         evidence: "Survey claim; confirm in the CADS paper before trusting. If true, AMOS is contaminated for CADS and CADS is excluded there."}
+
+  # Template only: weights location and output layout were not found in the MultiTalent README.
+  multitalent:
+    enabled: false
+    command: null
+    output: {format: per_structure_dir, path_templates: ["{case}/{structure}.nii.gz"], verified: false}
+    trained_on:
+      - {dataset: btcv, splits: unknown, verified: false, evidence: "Survey claim; unconfirmed"}
+      - {dataset: amos_ct, splits: unknown, verified: false, evidence: "Survey claim; unconfirmed"}
+      - {dataset: kits19, splits: unknown, verified: false, evidence: "Survey claim; unconfirmed"}
+
+  # Single-producer entry for the optional MAMA-MIA track: the dataset ships its own automatic masks.
+  mamamia_automatic:
+    enabled: false
+    source: dataset_files              # read from the dataset tree, not run by us
+    dataset: mamamia
+    output:
+      format: binary_file
+      structure: tumor
+      path_templates: ["segmentations/automatic/{case}.nii.gz"]   # VERIFY
+      verified: false
+    trained_on: []

@@ -1,0 +1,164 @@
+# Real, public datasets only. Nothing here is generated or simulated.
+# Paths are relative to $LA_DATA_DIR. Layouts marked "verified" were checked against the real
+# archives (zip central directories + metadata files read remotely) while building this project;
+# anything marked VERIFY has not been seen by the author and is validated by
+# `python scripts/02_inspect_data.py` before any experiment is allowed to run.
+
+datasets:
+
+  # ------------------------------------------------------------------------------------------
+  totalsegmentator_ct:
+    enabled: true
+    role: multi_model                # multi_model: several models audit each other. single_producer: one model only.
+    modality: ct
+    root: totalsegmentator/Totalsegmentator_dataset_v201
+    license: "CC BY 4.0 (Zenodo record 10047292 metadata)"
+    citation: "Wasserthal et al., Radiology: AI 2023, doi:10.1148/ryai.230024; Zenodo doi:10.5281/zenodo.10047292 (v2.0.1)"
+    layout_status: verified          # file layout + meta.csv columns read from the real archive
+    discovery:
+      globs: ["s*/ct.nii.gz"]
+      case_regex: '^(?P<case>s\d+)/ct\.nii\.gz$'
+    image_templates: ["{case}/ct.nii.gz"]
+    reference:
+      format: per_structure_dir
+      path_templates: ["{case}/segmentations/{structure}.nii.gz"]
+    metadata:
+      file: meta.csv
+      sep: ";"
+      encoding: utf-8-sig
+      case_id_column: image_id
+      columns:                       # canonical name -> column in file (verified header)
+        split: split
+        age: age
+        sex: gender
+        site: institute
+        manufacturer: manufacturer
+        scanner: scanner_model
+        pathology: pathology
+        study_type: study_type
+    # Official test split only (89 cases, 8 institutions). Models trained on the train/val split are
+    # therefore not trained on these cases.
+    eval_filter: {column: split, values: [test]}
+    structures:
+      - liver
+      - spleen
+      - pancreas
+      - stomach
+      - gallbladder
+      - kidney_left
+      - kidney_right
+      - adrenal_gland_left
+      - adrenal_gland_right
+      - urinary_bladder
+      - esophagus
+      - aorta
+      - inferior_vena_cava
+      - duodenum
+      - lung_upper_lobe_left
+      - lung_lower_lobe_left
+      - lung_upper_lobe_right
+      - lung_middle_lobe_right
+      - lung_lower_lobe_right
+      - trachea
+    training_dataset_key: totalsegmentator_ct   # key in models.yaml:training_datasets
+    download:
+      kind: zenodo_zip
+      record: 10047292
+      file: Totalsegmentator_dataset_v201.zip
+      url: https://zenodo.org/api/records/10047292/files/Totalsegmentator_dataset_v201.zip/content
+      md5: fe250e5718e0a3b5df4c4ea9d58a62fe   # from the Zenodo record; verified against the API
+      size_bytes: 23581218285
+      # Full archive is 23.6 GB. By default only meta.csv + the evaluation split are fetched via HTTP range
+      # requests (~2 GB). Use --full to download and md5-verify the whole archive instead.
+      partial_by: eval_filter
+
+  # ------------------------------------------------------------------------------------------
+  amos_ct:
+    enabled: true
+    role: multi_model
+    modality: ct
+    root: amos/amos22
+    license: "Zenodo record 7155725 says CC BY 4.0; the shipped dataset.json says CC-BY-SA 4.0. Check before redistributing."
+    citation: "Ji et al., AMOS, NeurIPS D&B 2022, arXiv:2206.08023; Zenodo doi:10.5281/zenodo.7155725"
+    layout_status: verified          # folder names + label ids read from dataset.json in the real archive
+    discovery:
+      globs: ["imagesTr/amos_*.nii.gz", "imagesVa/amos_*.nii.gz"]
+      case_regex: 'amos_(?P<case>\d+)\.nii\.gz$'
+      numeric_id_range: [1, 500]     # ids <= 500 are CT, > 500 are MRI (readme: 500 CT + 100 MRI)
+      path_split_map: {imagesTr: train, imagesVa: val}
+    image_templates: ["imagesTr/amos_{case}.nii.gz", "imagesVa/amos_{case}.nii.gz"]
+    reference:
+      format: multilabel_file
+      path_templates: ["labelsTr/amos_{case}.nii.gz", "labelsVa/amos_{case}.nii.gz"]
+      label_map:                     # from dataset.json (verified). "arota"/"postcava" renamed to common names.
+        spleen: 1
+        kidney_right: 2
+        kidney_left: 3
+        gallbladder: 4
+        esophagus: 5
+        liver: 6
+        stomach: 7
+        aorta: 8
+        inferior_vena_cava: 9
+        pancreas: 10
+        adrenal_gland_right: 11
+        adrenal_gland_left: 12
+        duodenum: 13
+        urinary_bladder: 14
+    metadata: null                   # AMOS ships no public per-case metadata table -> no subgroup variables
+    eval_filter: {column: split, values: [train, val]}   # all public labelled CT cases
+    structures:
+      - liver
+      - spleen
+      - pancreas
+      - stomach
+      - gallbladder
+      - kidney_left
+      - kidney_right
+      - adrenal_gland_left
+      - adrenal_gland_right
+      - urinary_bladder
+      - esophagus
+      - aorta
+      - inferior_vena_cava
+      - duodenum
+    training_dataset_key: amos_ct
+    download:
+      kind: zenodo_zip
+      record: 7155725
+      file: amos22.zip
+      url: https://zenodo.org/api/records/7155725/files/amos22.zip/content
+      md5: 67717b2a483ac0744c89c3016b7aaef7
+      size_bytes: 24234336519
+      partial_by: ct_ids             # only CT ids <= 500 in imagesTr/imagesVa/labelsTr/labelsVa (~ a few GB)
+
+  # ------------------------------------------------------------------------------------------
+  # OPTIONAL, disabled by default. Needs a free Synapse account + token in .env (SYNAPSE_AUTH_TOKEN).
+  # The folder/file patterns below are NOT verified (the author could not see the Synapse tree):
+  # run `python scripts/02_inspect_data.py --dataset mamamia` after download and edit the patterns.
+  mamamia:
+    enabled: false
+    role: single_producer            # one automatic segmentation per case -> no lineage ensemble possible
+    modality: mr
+    root: mamamia
+    license: "CC BY-NC (set by the most restrictive source collection, Duke-Breast-Cancer-MRI)"
+    citation: "Garrucho et al., MAMA-MIA, Scientific Data 2025, arXiv:2406.13844; Synapse syn60868042"
+    layout_status: VERIFY
+    discovery:
+      globs: ["images/*/*_0001.nii.gz"]          # VERIFY: first post-contrast phase
+      case_regex: '^images/(?P<case>[^/]+)/'
+    image_templates: ["images/{case}/{case}_0001.nii.gz"]   # VERIFY
+    reference:
+      format: binary_file
+      structure: tumor
+      path_templates: ["segmentations/expert/{case}.nii.gz"]   # VERIFY
+    metadata:
+      file: clinical_and_imaging_info.xlsx                     # VERIFY filename + sheet + columns
+      case_id_column: patient_id                               # VERIFY
+      columns: {age: age, site: dataset, ethnicity: ethnicity, subtype: tumor_subtype}   # VERIFY
+    eval_filter: null
+    structures: [tumor]
+    training_dataset_key: null
+    download:
+      kind: synapse
+      synapse_id: syn60868042

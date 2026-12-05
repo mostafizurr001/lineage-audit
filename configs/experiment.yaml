@@ -1,0 +1,61 @@
+# Experiment design. Everything that affects a reported number lives here, so that a
+# run is reproducible from (configs/ + .env + the raw public data) alone.
+# Nothing in this file is a result; results are only ever written by the scripts.
+
+run_name: main                  # results go to $LA_RESULTS_DIR/<run_name>/
+seed: 20260101
+
+# Masks/images are decimated (nearest neighbour) to roughly this voxel size before metrics are
+# computed. 3 mm keeps whole-body CT tractable; set 1.5 for a finer (slower) run. The reference,
+# every model and every feature use the *same* grid, so comparisons are consistent.
+spacing_mm: 3.0
+
+# Optional deterministic subsample of evaluation cases per dataset (null = use all).
+max_cases_per_dataset: null
+
+# --- Error definition (the quantity the audit tries to flag) ---------------------------------
+# A label "has an error" when its Dice against the expert reference is below the threshold.
+error_thresholds: [0.7, 0.8, 0.9]
+primary_threshold: 0.8
+review_budget: 0.10             # recall@budget: fraction of labels a reviewer can inspect
+min_positives: 30               # below this many errors in a dataset, results are flagged "underpowered"
+
+# --- Lineage ----------------------------------------------------------------------------------
+lineage:
+  # overlap(a, b) in [0, 1] comes from configs/models.yaml (training-set ancestry).
+  weight_mode: weighted_jaccard # weighted_jaccard | binary
+  independence_threshold: 0.2   # auditors with overlap <= this count as "independent"
+
+# Models whose documented training data contain the evaluation set are removed from BOTH the
+# auditor and the audited roles on that dataset (their outputs are not "unseen"). "exclude" | "flag"
+contamination_policy: exclude
+
+# --- Learned combiner (needs expert references on a development split) ---------------------------
+cv:
+  scheme: leave_one_dataset_out # leave_one_dataset_out | grouped_kfold
+  n_splits: 5
+  group_by: site                # site | case  (used by grouped_kfold; falls back to case)
+  C: 1.0
+
+# --- Statistics ---------------------------------------------------------------------------------
+bootstrap:
+  n: 2000
+  ci: 0.95
+
+# Pre-specified decision rule for the main hypothesis (see README, "What would refute this").
+decision:
+  min_datasets_total: 3         # need at least this many evaluable datasets to call it refuted
+  min_datasets_supported: 2     # lineage-aware method must beat the strongest other method on >= this many
+
+# --- Subgroup analysis (RQ3) --------------------------------------------------------------------
+subgroups:
+  max_order: 2                  # conjunctions of up to this many metadata variables
+  min_cases: 8                  # minimum cases in a subgroup
+  fdr_alpha: 0.05
+  age_bins: [0, 40, 60, 75, 200]
+
+# --- Error correlation (RQ1) ------------------------------------------------------------------
+correlation:
+  n_permutations: 1000
+  n_bootstrap: 1000
+  volume_strata: 3              # reference-volume terciles within structure (difficulty control)

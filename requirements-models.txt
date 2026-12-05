@@ -1,0 +1,6 @@
+# Segmentation models used as "producers/auditors". Install ONLY the ones you enable
+# in configs/models.yaml. They need PyTorch (a GPU is strongly recommended).
+# Install PyTorch first, following https://pytorch.org/get-started/locally/
+totalsegmentator>=2.0
+moosez>=3.0
+# CADS has no PyPI package: git clone https://github.com/murong-xu/CADS && cd CADS && pip install -e .
